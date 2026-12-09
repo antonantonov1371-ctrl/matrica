@@ -1,6 +1,4 @@
 import Foundation
-import CoreLocation
-import WeatherKit
 
 struct WidgetRates: Codable {
     let date: String
@@ -55,45 +53,6 @@ private final class RateParser: NSObject, XMLParserDelegate {
                   let rate = Decimal(string: value.replacingOccurrences(of: ",", with: "."), locale: locale) else { return }
             prices[code] = rate / units
         default: break
-        }
-    }
-}
-
-struct WidgetWeather: Codable {
-    let city: String
-    let symbol: String
-    let low: Int
-    let high: Int
-    let legalURL: URL
-    let lightMark: Data
-    let darkMark: Data
-    let fetchedAt: Date
-
-    static func load(city: String) async -> Self? {
-        let previous: Self? = FeedCache.read("weather")
-        let cached = previous.flatMap { $0.city == city ? $0 : nil }
-        if let cached, Calendar.current.isDateInToday(cached.fetchedAt),
-           Date().timeIntervalSince(cached.fetchedAt) < 1800 { return cached }
-        do {
-            let locations = try await CLGeocoder().geocodeAddressString(city)
-            guard let location = locations.first?.location else { return nil }
-            let service = WeatherService.shared
-            async let forecast = service.weather(for: location, including: .daily)
-            async let attribution = service.attribution
-            guard let day = try await forecast.forecast.first else { return nil }
-            let credit = try await attribution
-            async let light = FeedCache.download(credit.combinedMarkLightURL)
-            async let dark = FeedCache.download(credit.combinedMarkDarkURL)
-            let result = try await Self(
-                city: city, symbol: day.symbolName,
-                low: Int(day.lowTemperature.converted(to: .celsius).value.rounded()),
-                high: Int(day.highTemperature.converted(to: .celsius).value.rounded()),
-                legalURL: credit.legalPageURL, lightMark: light, darkMark: dark, fetchedAt: Date()
-            )
-            FeedCache.write(result, name: "weather")
-            return result
-        } catch {
-            return cached.flatMap { Calendar.current.isDateInToday($0.fetchedAt) ? $0 : nil }
         }
     }
 }

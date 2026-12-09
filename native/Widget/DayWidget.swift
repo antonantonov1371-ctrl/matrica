@@ -1,16 +1,6 @@
 import AppIntents
 import SwiftUI
 import WidgetKit
-#if os(macOS)
-import AppKit
-#else
-import UIKit
-#endif
-
-struct DayWidgetSettings: WidgetConfigurationIntent {
-    static let title: LocalizedStringResource = "План дня"
-    @Parameter(title: "Город для прогноза", default: "Москва") var city: String
-}
 
 struct ChangeWidgetQuadrant: AppIntent {
     static let title: LocalizedStringResource = "Перелистнуть квадрант"
@@ -37,7 +27,6 @@ struct DayWidgetEntry: TimelineEntry {
     let snapshot: WidgetSnapshot?
     let quadrant: Int
     var rates: WidgetRates? = nil
-    var weather: WidgetWeather? = nil
 
     var zone: TimeZone { snapshot.flatMap { TimeZone(identifier: $0.timeZone) } ?? .current }
     var day: String { WidgetSnapshot.day(date, zone: zone) }
@@ -56,25 +45,27 @@ struct DayWidgetEntry: TimelineEntry {
     }
 }
 
-struct DayWidgetProvider: AppIntentTimelineProvider {
+struct DayWidgetProvider: TimelineProvider {
     func placeholder(in context: Context) -> DayWidgetEntry { preview() }
 
-    func snapshot(for configuration: DayWidgetSettings, in context: Context) async -> DayWidgetEntry {
-        if context.isPreview { return preview() }
-        return DayWidgetEntry(date: .now, snapshot: WidgetSnapshot.load(), quadrant: ChangeWidgetQuadrant.selection)
+    func getSnapshot(in context: Context, completion: @escaping (DayWidgetEntry) -> Void) {
+        let entry = context.isPreview ? preview() : DayWidgetEntry(
+            date: .now, snapshot: WidgetSnapshot.load(), quadrant: ChangeWidgetQuadrant.selection
+        )
+        completion(entry)
     }
 
-    func timeline(for configuration: DayWidgetSettings, in context: Context) async -> Timeline<DayWidgetEntry> {
+    func getTimeline(in context: Context, completion: @escaping (Timeline<DayWidgetEntry>) -> Void) {
+        Task { completion(await timeline()) }
+    }
+
+    private func timeline() async -> Timeline<DayWidgetEntry> {
         let now = Date()
         let snapshot = WidgetSnapshot.load()
         let quadrant = ChangeWidgetQuadrant.selection
         var entry = DayWidgetEntry(date: now, snapshot: snapshot, quadrant: quadrant)
         #if os(macOS)
-        let city = configuration.city.trimmingCharacters(in: .whitespacesAndNewlines)
-        async let rates = WidgetRates.load()
-        async let weather = WidgetWeather.load(city: city.isEmpty ? "Москва" : String(city.prefix(120)))
-        entry.rates = await rates
-        entry.weather = await weather
+        entry.rates = await WidgetRates.load()
         #endif
 
         var calendar = Calendar(identifier: .gregorian)
@@ -101,7 +92,6 @@ struct DayWidgetProvider: AppIntentTimelineProvider {
 }
 
 private struct DayWidgetView: View {
-    @Environment(\.colorScheme) var colorScheme
     let entry: DayWidgetEntry
     private let names = ["Срочно и важно", "Важно, не срочно", "Срочно, не важно", "Не срочно, не важно"]
     private let colors: [Color] = [.pink, .green, .orange, .blue]
@@ -145,8 +135,6 @@ private struct DayWidgetView: View {
             Spacer(minLength: 0)
             #if os(macOS)
             rates
-            Spacer(minLength: 0)
-            weather
             #else
             Button(intent: ChangeWidgetQuadrant(-1)) {
                 Image(systemName: "chevron.left").frame(width: 30, height: 30)
@@ -179,32 +167,6 @@ private struct DayWidgetView: View {
         .accessibilityLabel("Курсы ЦБ РФ в рублях")
     }
 
-    @ViewBuilder private var weather: some View {
-        if let weather = entry.weather, let mark = weatherMark(weather) {
-            VStack(alignment: .trailing, spacing: 2) {
-                Label("\(weather.low)°…\(weather.high)°", systemImage: weather.symbol).font(.caption)
-                Text(weather.city).font(.caption2).lineLimit(1).foregroundStyle(.secondary)
-                Link(destination: weather.legalURL) {
-                    mark.resizable().scaledToFit().frame(width: 62, height: 12, alignment: .trailing)
-                }.accessibilityLabel("Apple Weather, источники данных")
-            }
-        } else {
-            VStack(alignment: .trailing, spacing: 2) {
-                Image(systemName: "cloud")
-                Text("Нет прогноза").font(.caption2).foregroundStyle(.secondary)
-            }
-        }
-    }
-
-    private func weatherMark(_ weather: WidgetWeather) -> Image? {
-        let data = colorScheme == .dark ? weather.lightMark : weather.darkMark
-        #if os(macOS)
-        return NSImage(data: data).map { Image(nsImage: $0) }
-        #else
-        return UIImage(data: data).map { Image(uiImage: $0) }
-        #endif
-    }
-
     private func quadrant(_ index: Int, limit: Int) -> some View {
         let tasks = entry.tasks.filter { $0.quadrant == index }
         return VStack(alignment: .leading, spacing: 3) {
@@ -233,7 +195,7 @@ private struct DayWidgetView: View {
 
 @main struct MatricaDayWidget: Widget {
     var body: some WidgetConfiguration {
-        AppIntentConfiguration(kind: WidgetSnapshot.kind, intent: DayWidgetSettings.self, provider: DayWidgetProvider()) {
+        StaticConfiguration(kind: WidgetSnapshot.kind, provider: DayWidgetProvider()) {
             DayWidgetView(entry: $0)
         }
         .configurationDisplayName("План дня")
