@@ -118,3 +118,17 @@ test('a scroll cancels mobile long-press without archiving or opening a menu',as
 test('right-click opens the archive action but does not archive until it is chosen',()=>{
  const h=navigationHarness();h.run("navigationContext({preventDefault(){},stopPropagation(){}},'month:2026-11')");assert.match(h.element('modalroot').innerHTML,/Убрать в архив/);assert.equal(h.json('tasks').length,0);
 });
+
+test('day arrows work with the calendar collapsed and cross the year boundary',()=>{
+ const h=harness();
+ h.run("selected='2026-12-31'; calendarPanels.day=false; render=workflowRenderForTest; render()");
+ assert.match(h.element('content').innerHTML,/aria-label="Следующий день"/);
+ assert.doesNotMatch(h.element('content').innerHTML,/cal-grid/);
+ h.run("stepDay(1,'day-next')");
+ assert.equal(h.run('selected'),'2027-01-01');
+ assert.match(h.element('content').innerHTML,/id="day-2027-01-01"/);
+ h.run("stepDay(-1,'day-previous')");
+ assert.equal(h.run('selected'),'2026-12-31');
+ h.run("go('week')");
+ assert.doesNotMatch(h.element('content').innerHTML,/id="day-next"/);
+});
