@@ -113,7 +113,25 @@ struct LocalSnapshot: Codable { var tasks: [TaskRecord] = []; var baseline: [Tas
         let f = DateFormatter(); f.locale = Locale(identifier: "en_US_POSIX"); f.timeZone = zone; f.dateFormat = "HH:mm"; t.date = DateTools.day(date, zone: zone); t.time = f.string(from: date); save(t, original: original)
     }
     private func queueSync() { if syncing { syncAgain = true; return }; syncJob?.cancel(); syncJob = Task { [weak self] in do { try await Task.sleep(nanoseconds: 500_000_000) } catch { return }; await self?.sync() } }
-    func refreshReminders() { let rows = tasks, id = session?.user.id, zone = snapshot.timeZone; reminderJob = Task { [weak self] in await self?.reminders.reconcile(rows, userID: id, timeZone: zone) } }
+    private func publishWidgetTasks() {
+        guard session != nil, !localDataUnavailable else {
+            WidgetSnapshot.publish(nil)
+            return
+        }
+        let zone = TimeZone(identifier: snapshot.timeZone) ?? .current
+        var calendar = Calendar(identifier: .gregorian)
+        calendar.timeZone = zone
+        let now = Date()
+        let today = WidgetSnapshot.day(now, zone: zone)
+        let tomorrow = calendar.date(byAdding: .day, value: 1, to: now).map { WidgetSnapshot.day($0, zone: zone) }
+        let items = tasks.filter {
+            !$0.done && !$0.deleted && !$0.isFolder && ($0.date == today || $0.date == tomorrow)
+        }.sorted { ($0.time.isEmpty ? "99:99" : $0.time, $0.id) < ($1.time.isEmpty ? "99:99" : $1.time, $1.id) }
+            .map { WidgetTask(id: $0.id, title: $0.title, day: $0.date, time: $0.time, quadrant: $0.quadrant) }
+        WidgetSnapshot.publish(WidgetSnapshot(timeZone: zone.identifier, through: tomorrow ?? today, tasks: items))
+    }
+
+    func refreshReminders() { publishWidgetTasks(); let rows = tasks, id = session?.user.id, zone = snapshot.timeZone; reminderJob = Task { [weak self] in await self?.reminders.reconcile(rows, userID: id, timeZone: zone) } }
     func sync() async {
         guard !syncing, !localDataUnavailable, var current = session else { return }
         guard online else { status = "Без интернета · сохранено на устройстве"; return }
