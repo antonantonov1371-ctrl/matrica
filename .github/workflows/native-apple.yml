@@ -18,12 +18,25 @@ jobs:
         run: swift test --package-path native/Core
       - name: Build native Mac app
         run: xcodebuild -project native/Matrica.xcodeproj -scheme Matrica -configuration Debug -destination 'generic/platform=macOS' -derivedDataPath build/mac CODE_SIGNING_ALLOWED=NO build
+      - name: Package unsigned Mac app and verify its embedded widget
+        run: |
+          app=build/mac/Build/Products/Debug/Matrica.app
+          test -d "$app/Contents/PlugIns/DayWidget.appex"
+          ditto -c -k --keepParent "$app" build/Matrica-Mac-unsigned.zip
+      - name: Upload Mac build for signing
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: Matrica-Mac-unsigned
+          path: build/Matrica-Mac-unsigned.zip
+          if-no-files-found: error
+          retention-days: 30
       - name: Build native iPhone app for Simulator
         run: xcodebuild -project native/Matrica.xcodeproj -scheme Matrica -configuration Debug -destination 'generic/platform=iOS Simulator' -derivedDataPath build/ios CODE_SIGNING_ALLOWED=NO build
       - name: Build iPhone device app without signing
         run: xcodebuild -project native/Matrica.xcodeproj -scheme Matrica -configuration Release -destination 'generic/platform=iOS' -derivedDataPath build/device CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO build
       - name: Package unsigned IPA for personal signing
         run: |
+          test -d build/device/Build/Products/Release-iphoneos/Matrica.app/PlugIns/DayWidget.appex
           mkdir -p build/ipa/Payload
           ditto build/device/Build/Products/Release-iphoneos/Matrica.app build/ipa/Payload/Matrica.app
           cd build/ipa
